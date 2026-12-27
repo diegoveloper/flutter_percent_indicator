@@ -101,6 +101,9 @@ class _MultiSegmentLinearIndicatorState
     extends State<MultiSegmentLinearIndicator>
     with SingleTickerProviderStateMixin {
   AnimationController? _animationController;
+  // Keep the painter and percentages in sync if the caller mutates the list
+  // between a widget update and the next animation tick.
+  late List<SegmentLinearIndicator> _segments;
   List<Tween<double>> _segmentTweens = [];
   List<double> _segmentPercents = [];
 
@@ -113,22 +116,24 @@ class _MultiSegmentLinearIndicatorState
   @override
   void initState() {
     super.initState();
+    _segments = widget.segments.toList(growable: false);
     _updateSegments();
   }
 
   @override
   void didUpdateWidget(MultiSegmentLinearIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.animation || !oldWidget.animation || _targetsChanged()) {
+    final previousSegments = _segments;
+    _segments = widget.segments.toList(growable: false);
+    if (!widget.animation || _targetsChanged(previousSegments)) {
       _updateSegments();
     }
   }
 
-  // The caller may have edited the same list held by oldWidget.
-  bool _targetsChanged() {
-    if (_segmentTweens.length != widget.segments.length) return true;
-    for (int i = 0; i < widget.segments.length; i++) {
-      if (_segmentTweens[i].end != widget.segments[i].percent) return true;
+  bool _targetsChanged(List<SegmentLinearIndicator> previousSegments) {
+    if (previousSegments.length != _segments.length) return true;
+    for (int i = 0; i < _segments.length; i++) {
+      if (previousSegments[i].percent != _segments[i].percent) return true;
     }
     return false;
   }
@@ -137,9 +142,7 @@ class _MultiSegmentLinearIndicatorState
     if (!widget.animation) {
       _animationController?.stop();
       _segmentTweens = [];
-      _segmentPercents = [
-        for (final segment in widget.segments) segment.percent
-      ];
+      _segmentPercents = [for (final segment in _segments) segment.percent];
       return;
     }
 
@@ -151,15 +154,15 @@ class _MultiSegmentLinearIndicatorState
         }
       });
 
-    _segmentTweens = List.generate(widget.segments.length, (index) {
+    _segmentTweens = List.generate(_segments.length, (index) {
       final hasPrevious =
           widget.animateFromLastPercent && index < _segmentPercents.length;
       return Tween<double>(
         begin: hasPrevious ? _segmentPercents[index] : 0.0,
-        end: widget.segments[index].percent,
+        end: _segments[index].percent,
       );
     });
-    _segmentPercents = List.filled(widget.segments.length, 0.0);
+    _segmentPercents = List.filled(_segments.length, 0.0);
     controller.duration = Duration(milliseconds: widget.animationDuration);
     controller.forward(from: 0.0);
   }
@@ -180,7 +183,7 @@ class _MultiSegmentLinearIndicatorState
       padding: widget.padding,
       child: CustomPaint(
         painter: _MultiSegmentPainter(
-          segments: widget.segments,
+          segments: _segments,
           segmentPercents: _segmentPercents,
           barRadius: widget.barRadius ?? Radius.zero,
         ),

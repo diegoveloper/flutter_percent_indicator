@@ -95,6 +95,44 @@ void main() {
         bar, paints..path(color: blue.color, includes: [const Offset(29, 5)]));
   });
 
+  testWidgets('uses the previous segments until the parent rebuilds',
+      (tester) async {
+    final segments = [blue];
+    await tester.pumpWidget(indicator(segments, animation: true));
+
+    segments.add(green);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(
+        bar, paints..path(color: blue.color, includes: [const Offset(14, 5)]));
+
+    await tester.pumpWidget(indicator(segments, animation: true));
+    await tester.pumpAndSettle();
+    expect(
+        bar,
+        paints
+          ..path(color: blue.color)
+          ..path(color: green.color, includes: [const Offset(69, 5)]));
+  });
+
+  testWidgets('enabling animation with unchanged percentages keeps the width',
+      (tester) async {
+    await tester.pumpWidget(indicator([blue]));
+    final recolored = SegmentLinearIndicator(
+      percent: blue.percent,
+      color: green.color,
+    );
+    await tester.pumpWidget(indicator(
+      [recolored],
+      animation: true,
+      onAnimationEnd: () => fail('No animation should have started'),
+    ));
+
+    expect(
+        bar, paints..path(color: green.color, includes: [const Offset(29, 5)]));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('fires one completion per animation as the segment count changes',
       (tester) async {
     var completions = 0;

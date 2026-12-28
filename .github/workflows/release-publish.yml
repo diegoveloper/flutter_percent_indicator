@@ -1,0 +1,130 @@
+# Step 2: tag master (if needed), then dry-run and publish to pub.dev.
+#
+# pub.dev only accepts GitHub Actions publishing from a tag ref, so when this
+# runs from master it creates the tag and re-dispatches itself on that tag.
+# The second run is the one that publishes.
+#
+# Prerequisites:
+#   - Release prepare already ran for this version.
+#   - You reviewed/edited CHANGELOG.md on master.
+#   - https://pub.dev/packages/percent_indicator/admin has automated publishing
+#     enabled for this repo, tag pattern {{version}}, with workflow_dispatch
+#     events allowed.
+#
+# Usage:
+#   Actions -> Release publish -> version: 4.2.6
+#
+# Safe to re-run with the same version if the tag already exists (retry publish).
+#
+name: Release publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (must match pubspec on master, e.g. 4.2.6)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-publish-${{ inputs.version }}-${{ github.ref_type }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # re-dispatch this workflow on the tag
+
+    steps:
+      - name: Validate version input
+        run: |
+          version='${{ inputs.version }}'
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version '$version'. Use MAJOR.MINOR.PATCH (e.g. 4.2.6)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: master
+
+      - name: Verify release is ready
+        id: verify
+        run: |
+          version='${{ inputs.version }}'
+          pubspec=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/[[:space:]]*$//')
+          if [[ "$pubspec" != "$version" ]]; then
+            echo "::error::pubspec.yaml is '$pubspec' but you asked to publish '$version'."
+            echo "Run **Release prepare** first, or fix pubspec on master."
+            exit 1
+          fi
+          if ! grep -qE "^# \\[${version}\\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section '# [${version}]'."
+            echo "Run **Release prepare** first."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/${version}" >/dev/null 2>&1; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag ${version} already on origin — will publish it without creating a new one."
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create and push tag
+        if: steps.verify.outputs.tag_exists != 'true'
+        run: |
+          version='${{ inputs.version }}'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$version" -m "Release ${version}"
+          git push origin "$version"
+
+      - name: Start publish from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release-publish.yml --ref '${{ inputs.version }}' -f version='${{ inputs.version }}'
+          echo "Tag ready. Publishing continues in a new **Release publish** run on \`${{ inputs.version }}\`." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # pub.dev OIDC (must be on the job)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches version
+        run: |
+          version='${{ inputs.version }}'
+          pubspec=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/[[:space:]]*$//')
+          if [[ "$GITHUB_REF_NAME" != "$version" || "$pubspec" != "$version" ]]; then
+            echo "::error::Asked for '$version' but tag is '$GITHUB_REF_NAME' and pubspec.yaml is '$pubspec'."
+            exit 1
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Dry-run publish
+        run: flutter pub publish --dry-run --ignore-warnings
+
+      - name: Publish to pub.dev
+        run: flutter pub publish --force
+
+      - name: Summary
+        run: |
+          echo "\`${{ inputs.version }}\` published: https://pub.dev/packages/percent_indicator" >> "$GITHUB_STEP_SUMMARY"

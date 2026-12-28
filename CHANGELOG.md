@@ -1,3 +1,9 @@
+# [4.2.6]
+
+- #232 Fix RangeError when adding or removing segments in MultiSegmentLinearIndicator (@DjordjeMancic97)
+- #231 [CircularPercentIndicator] Fix resizing issue (@lbonsey1)
+- #229 Update README.md - Multi-segment linear indicator section (@Marcel9494)
+
 # [4.2.5]
 
 - Added clipRotatedLinearGradient param, thanks kamil-matula
